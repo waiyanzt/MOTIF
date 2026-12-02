@@ -187,3 +187,6 @@ ULTRA_pilot
 !/results/overleaf/**/*.md
 !/results/seed_summary_*/*
 !/results/zeroshot_summary_*/*
+
+# Local symlink to the preprocessed datasets (lives outside the repo)
+/rai-datasets
