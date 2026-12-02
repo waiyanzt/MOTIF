@@ -5,6 +5,7 @@
 #   Fine-tune then evaluate, one task per (variant, lab seed); task i -> variant i/3, seed i%3:
 #     sbatch --array=0-11 --export=ALL,DATASET=imdb,MODE=finetune slurm/nc.sbatch
 #   Smoke tests: ARGS="--limit 16" (eval) or ARGS="--steps 2 --val-limit 16" (finetune) and a fresh RUN_TAG.
+#   Freebase v3 (447M edges) overflows cuSPARSE in the hypergraph lift: add SCRIPT=script/nc_motif_dense.py.
 #SBATCH -J motif-nc
 #SBATCH -A eecs
 #SBATCH -p dgx2
@@ -22,21 +23,22 @@ set -euo pipefail
 VARIANTS=(v1 v2 v3 v4)
 SEEDS=(1566911444 20241017 20251017)  # SCR METRICS.md seeds, shared with the lab baselines
 RUN_TAG=${RUN_TAG:-seeds}
+SCRIPT=${SCRIPT:-script/nc_motif.py}
 read -r -a EXTRA <<< "${ARGS:-}"
 source slurm/env.sh
 
 if [[ $MODE == eval ]]; then
   VARIANT=${VARIANTS[$SLURM_ARRAY_TASK_ID]}
   echo "zero-shot dataset=$DATASET variant=$VARIANT tag=$RUN_TAG"
-  python -u script/nc_motif.py eval --dataset "$DATASET" --variant "$VARIANT" --run-tag "$RUN_TAG" "${EXTRA[@]}"
+  python -u "$SCRIPT" eval --dataset "$DATASET" --variant "$VARIANT" --run-tag "$RUN_TAG" "${EXTRA[@]}"
   exit
 fi
 
 VARIANT=${VARIANTS[$((SLURM_ARRAY_TASK_ID / 3))]}
 SEED=${SEEDS[$((SLURM_ARRAY_TASK_ID % 3))]}
 echo "fine-tune dataset=$DATASET variant=$VARIANT seed=$SEED tag=$RUN_TAG"
-python -u script/nc_motif.py finetune --dataset "$DATASET" --variant "$VARIANT" --seed "$SEED" --run-tag "$RUN_TAG" "${EXTRA[@]}"
+python -u "$SCRIPT" finetune --dataset "$DATASET" --variant "$VARIANT" --seed "$SEED" --run-tag "$RUN_TAG" "${EXTRA[@]}"
 CKPT=results/motif_finetune_nc_${DATASET}_${RUN_TAG}/train_${VARIANT}/seed${SEED}/best.pth
 LIMIT=()
 [[ " ${EXTRA[*]} " == *" --val-limit 16 "* ]] && LIMIT=(--limit 16)  # Smoke runs evaluate a small slice too.
-python -u script/nc_motif.py eval --dataset "$DATASET" --variant "$VARIANT" --checkpoint "$CKPT" --run-tag "$RUN_TAG" "${LIMIT[@]}"
+python -u "$SCRIPT" eval --dataset "$DATASET" --variant "$VARIANT" --checkpoint "$CKPT" --run-tag "$RUN_TAG" "${LIMIT[@]}"
