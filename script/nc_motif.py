@@ -31,7 +31,7 @@ import numpy as np
 
 from eval_lp import build_message_graph, state_hash
 from finetune_imdb_lp import batch_schedule, make_batch, save_checkpoint, validate
-from lp_data import ROOT, array_hash, file_hash, forward_edges, write_json
+from lp_data import ROOT, deterministic_kernels, array_hash, file_hash, forward_edges, write_json
 from lp_metrics import classification_metrics, top1_tail
 
 DATA_ROOT = ROOT / "rai-datasets/preprocessed/NC"
@@ -191,7 +191,7 @@ def run_eval(args):
               "export_manifest_sha256": file_hash(args.data / args.dataset / "manifest.json"),
               "graph_edges_with_inverses": graph.num_edges, "lift_hyperedges": graph.relation_hypergraph.num_edges,
               "lift_seconds": lift_seconds, "total_seconds": time.perf_counter() - started,
-              "peak_gpu_bytes": torch.cuda.max_memory_allocated(device), "gpu": torch.cuda.get_device_name(device),
+              "peak_gpu_bytes": torch.cuda.max_memory_allocated(device), "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
               "parameters_sha256": before, "seed": fine_tuning["training_contract"]["seed"] if fine_tuning else None}
     if fine_tuning:
         record["training_contract"] = fine_tuning["training_contract"]
@@ -246,7 +246,7 @@ def run_finetune(args):
         "steps": args.steps, "batch_size": args.batch_size, "lr": args.lr,
         "adversarial_temperature": args.adversarial_temperature, "max_grad_norm": args.max_grad_norm,
         "validate_every": args.validate_every, "val_limit": args.val_limit,
-        "precision": "float32_tf32_disabled", "gpu": torch.cuda.get_device_name(device),
+        "precision": "float32_tf32_disabled", "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
         "model_source": {p.relative_to(ROOT).as_posix(): file_hash(p) for p in sorted((ROOT / "motif").rglob("*.py"))},
         "training_source": {p.name: file_hash(p) for p in (Path(__file__), ROOT / "script/eval_lp.py",
                                                         ROOT / "script/finetune_imdb_lp.py")},

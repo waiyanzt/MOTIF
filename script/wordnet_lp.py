@@ -30,7 +30,7 @@ import numpy as np
 
 from eval_lp import build_message_graph, state_hash
 from finetune_imdb_lp import save_checkpoint
-from lp_data import ROOT, array_hash, file_hash, write_json
+from lp_data import ROOT, deterministic_kernels, array_hash, file_hash, write_json
 
 SPLITS = ROOT / "rai-datasets/data_tierA/wordnet_splits.npz"
 VARIANTS = {"v1": "no_changes", "v2": "all_inverse_edges", "v3": "transitive_edges"}
@@ -170,7 +170,7 @@ def run_eval(args):
               "total_seconds": time.perf_counter() - started, "peak_gpu_bytes": torch.cuda.max_memory_allocated(device),
               "protocol": "cmpnn_evaluate_wordnet_filtered_full_ranking_tail_then_head_average_ties",
               "tau_candidates": f"positive_plus_{TAU_CANDIDATES}_torch_randint_per_seed_filtered_row",
-              "candidate_seeds": list(LAB_SEEDS), "limit": args.limit, "gpu": torch.cuda.get_device_name(device),
+              "candidate_seeds": list(LAB_SEEDS), "limit": args.limit, "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
               "parameters_sha256": before, "seed": fine_tuning["training_contract"]["seed"] if fine_tuning else None}
     if fine_tuning:
         record["fine_tuning"] = {k: v for k, v in fine_tuning.items() if k != "training_contract"}
@@ -222,7 +222,7 @@ def run_finetune(args):
         "batch_size": args.batch_size, "lr": args.lr, "adversarial_temperature": args.adversarial_temperature,
         "max_grad_norm": args.max_grad_norm, "validate_every": args.validate_every, "val_limit": args.val_limit,
         "selection_metric": "filtered_validation_mrr_both_directions",
-        "precision": "float32_tf32_disabled", "gpu": torch.cuda.get_device_name(device),
+        "precision": "float32_tf32_disabled", "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
         "model_source": {p.relative_to(ROOT).as_posix(): file_hash(p) for p in sorted((ROOT / "motif").rglob("*.py"))},
         "training_source": {p.name: file_hash(p) for p in (Path(__file__), ROOT / "script/eval_lp.py")},
     }

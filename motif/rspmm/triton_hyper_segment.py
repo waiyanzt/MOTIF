@@ -3,6 +3,8 @@ import torch
 import triton
 import triton.language as tl
 
+from . import triton_deterministic
+
 
 # Hypergraph (relation graph) sum aggregation with an edge-parallel, segmented-reduction layout.
 #
@@ -25,6 +27,11 @@ import triton.language as tl
 #   out = sum_t seg[:, t] * rels[t]      and      drel = sum_i seg[i, :] * dh_out[i]
 # are dense contractions. The backward pass computes the "product of the other factors" directly instead
 # of dividing the full product by the own factor, so it is exact also when a factor is (close to) zero.
+#
+# Determinism: a segment longer than CHUNK is split over several programs, and the kernels below combine
+# their partial sums with tl.atomic_add, whose order varies between runs. By default the forward and
+# backward passes instead store one partial per (chunk, segment) and sum them in a fixed order
+# (triton_deterministic.py); the atomic kernels below only run with MOTIF_DETERMINISTIC=0.
 
 
 @triton.jit
@@ -157,8 +164,13 @@ class HyperRelConvSumAggrSegmented(torch.autograd.Function):
         hp[:num_pos] = 1  # padding node
         chunk, wg_size = HyperRelConvSumAggrSegmented.CHUNK, HyperRelConvSumAggrSegmented.WG_SIZE
         num_inc = plan["seg_ids"].numel()
-        seg_out = torch.zeros((out_node_count * num_types, num_features), dtype=h_in.dtype, device=h_in.device)
-        if num_inc > 0:
+        if triton_deterministic.enabled():
+            seg_out = triton_deterministic.hyper_segment_forward(
+                plan, hp, out_node_count, num_types, num_pos, num_features, chunk, wg_size,
+                HyperRelConvSumAggrSegmented.NUM_WARPS)
+        else:
+            seg_out = torch.zeros((out_node_count * num_types, num_features), dtype=h_in.dtype, device=h_in.device)
+        if num_inc > 0 and not triton_deterministic.enabled():
             grid = (triton.cdiv(num_inc, chunk), triton.cdiv(num_features, wg_size))
             hyper_segment_sum_kernel_forward[grid](
                 seg_out, plan["seg_ids"], plan["hp_index"], hp, num_inc,
@@ -185,9 +197,14 @@ class HyperRelConvSumAggrSegmented(torch.autograd.Function):
 
         gr = (h_out_grad.unsqueeze(1) * rels.unsqueeze(0)).view(-1, num_features)
         chunk, wg_size = HyperRelConvSumAggrSegmented.CHUNK, HyperRelConvSumAggrSegmented.WG_SIZE
-        dhp = torch.zeros_like(hp)
         num_pairs = plan["grad_rows"].numel()
-        if num_pairs > 0:
+        if triton_deterministic.enabled():
+            dhp = triton_deterministic.hyper_segment_backward(
+                plan, hp, gr, num_nodes, num_types, hp.shape[0] // num_nodes, num_features, chunk, wg_size,
+                HyperRelConvSumAggrSegmented.NUM_WARPS)
+        else:
+            dhp = torch.zeros_like(hp)
+        if num_pairs > 0 and not triton_deterministic.enabled():
             grid = (triton.cdiv(num_pairs, chunk), triton.cdiv(num_features, wg_size))
             hyper_segment_sum_kernel_backward[grid](
                 dhp, plan["grad_rows"], plan["grad_inc"], plan["grad_place"], plan["seg_ids"], plan["hp_index"],

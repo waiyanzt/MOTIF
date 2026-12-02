@@ -122,6 +122,9 @@ def relconv_aggregate_sum_kernel_backward(
     #       dh_src[node_i,:] += dh * relj_feat
     #       drel_src[rel_j, :] += dh * nodej_feat
 
+    # NOTE: tl.atomic_add makes the summation order depend on thread scheduling, so gradients differ
+    # in the last bits from run to run. RelConvSumAggr.backward uses the atomic-free path in
+    # triton_deterministic.py by default; this kernel only runs with MOTIF_DETERMINISTIC=0.
     # (Triton implementation for float32)
     # get current node_index and features to process
     node_index_i = tl.program_id(0)
@@ -1040,6 +1043,12 @@ class RelConvSumAggr(torch.autograd.Function):
         num_features_per_node = h_out_grad.shape[1]
         num_work_groups = (num_features_per_node + work_group_size - 1) // work_group_size
         num_nodes = h_out_grad.shape[0]
+        from . import triton_deterministic
+        if triton_deterministic.enabled():
+            h_in_grad, rel_in_grad = triton_deterministic.relconv_sum_backward(
+                relconv_aggregate_sum_kernel_forward, h_out_grad, rowptr, indices, h_in, edge_types, rel_features,
+                work_group_size)
+            return h_in_grad, None, None, None, None, rel_in_grad, None
         # invoke triton backward kernel
         relconv_aggregate_sum_kernel_backward[(num_nodes,num_work_groups)](
                     h_in_grad, rel_in_grad, rowptr, indices, h_in, h_out_grad, edge_types, rel_features,
@@ -1048,6 +1057,9 @@ class RelConvSumAggr(torch.autograd.Function):
 
 
 
+# NOTE: the hypergraph sum aggregation used by HypergraphLayer is HyperRelConvSumAggrSegmented in
+# triton_hyper_segment.py (atomic-free by default, see triton_deterministic.py). The kernels below,
+# like every *_backward kernel in this file, accumulate with tl.atomic_add and are not reproducible.
 class HyperRelConvSumAggr(torch.autograd.Function):
     @staticmethod
     def forward(ctx, h_in, rowptr, indices, out_node_count, edge_types, rel_features, pos_encodings, pos_index, work_group_size = None):

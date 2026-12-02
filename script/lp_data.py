@@ -17,6 +17,15 @@ TARGET_NAMES = {"movie_year": "movie_to_year", "movie_director": "movie_to_direc
 DBLP_TASK_VARIANTS = {"paper_conference": ("v1", "v2", "v3")}
 
 
+def deterministic_kernels():
+    """Whether MOTIF's Triton kernels run atomic-free (motif/rspmm/triton_deterministic.py); recorded in every run."""
+    import sys
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from motif.rspmm.triton_deterministic import enabled
+    return enabled()
+
+
 def variants_for(family, include_universal=False):
     return tuple(family) + (("universal",) if include_universal else ())
 
