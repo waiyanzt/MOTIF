@@ -1,0 +1,19 @@
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{||l||l||c|c|c||c|c||}
+\hline
+\textbf{Method} & \textbf{Variant} & \textbf{MRR} & \textbf{Hits@1} & \textbf{Hits@3} & \textbf{Precision} & \textbf{Recall} \\
+\hline\hline
+MOTIF (FT) & v1 & $0.2179 \pm 0.0253$ & $0.0879 \pm 0.0147$ & $0.1906 \pm 0.0392$ & $0.3727 \pm 0.4435$ & $0.2462 \pm 0.1724$ \\
+\hline
+MOTIF (FT) & v2 & $0.1935 \pm 0.0053$ & $0.0715 \pm 0.0110$ & $0.1635 \pm 0.0025$ & $0.3767 \pm 0.4408$ & $0.0372 \pm 0.0275$ \\
+\hline
+MOTIF (FT) & v3 & $0.2054 \pm 0.0057$ & $0.0775 \pm 0.0069$ & $0.1755 \pm 0.0072$ & $0.0513 \pm 0.0021$ & $0.6123 \pm 0.4267$ \\
+\hline
+MOTIF (FT) & v4 & $0.2229 \pm 0.0044$ & $0.0967 \pm 0.0044$ & $0.2018 \pm 0.0065$ & $0.0547 \pm 0.0036$ & $0.5228 \pm 0.3375$ \\
+\hline
+\end{tabular}
+\caption{IMDb Movie--Year link prediction. Ranking over 20 candidates per query; Precision/Recall pool all (query, candidate) pairs, positive at $\sigma(s) \geq 0.5$. Mean $\pm$ population std over training seeds (20241017, 20251017, 1566911444); zero-shot has no training seed (std 0). }
+\label{tab:imdb_movie_year_seed_performance}
+\end{table}

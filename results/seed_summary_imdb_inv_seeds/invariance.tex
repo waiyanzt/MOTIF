@@ -1,0 +1,23 @@
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{||l||l||c||}
+\hline
+\textbf{Method} & \textbf{Comparison} & \textbf{Kendall-$\tau$} \\
+\hline\hline
+MOTIF (FT) & v1 vs v2 & $1.0000 \pm 0.0000$ \\
+\hline
+MOTIF (FT) & v1 vs v3 & $1.0000 \pm 0.0000$ \\
+\hline
+MOTIF (FT) & v1 vs v4 & $1.0000 \pm 0.0000$ \\
+\hline
+MOTIF (FT) & v2 vs v3 & $1.0000 \pm 0.0000$ \\
+\hline
+MOTIF (FT) & v2 vs v4 & $1.0000 \pm 0.0000$ \\
+\hline
+MOTIF (FT) & v3 vs v4 & $1.0000 \pm 0.0000$ \\
+\hline
+\end{tabular}
+\caption{IMDb Movie--Year Kendall-$\tau_b$ between candidate rankings of two variants' models on the same queries, averaged over queries. Mean $\pm$ population std over training seeds (20241017, 20251017, 1566911444); zero-shot has no training seed (std 0). }
+\label{tab:imdb_movie_year_seed_invariance}
+\end{table}

@@ -1,0 +1,4 @@
+method,comparison,tau_mean,tau_std
+MOTIF (FT),v1 vs v2,1.0,0.0
+MOTIF (FT),v1 vs v3,1.0,0.0
+MOTIF (FT),v2 vs v3,1.0,0.0

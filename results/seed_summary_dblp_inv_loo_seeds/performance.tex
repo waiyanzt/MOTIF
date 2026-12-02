@@ -1,0 +1,17 @@
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{||l||l||c|c|c||c|c||}
+\hline
+\textbf{Method} & \textbf{Variant} & \textbf{MRR} & \textbf{Hits@1} & \textbf{Hits@3} & \textbf{Precision} & \textbf{Recall} \\
+\hline\hline
+MOTIF (FT) & v1 & $0.6208 \pm 0.0027$ & $0.4191 \pm 0.0021$ & $0.7943 \pm 0.0072$ & $0.3534 \pm 0.0279$ & $0.5686 \pm 0.0751$ \\
+\hline
+MOTIF (FT) & v2 & $0.6208 \pm 0.0027$ & $0.4191 \pm 0.0021$ & $0.7943 \pm 0.0072$ & $0.3534 \pm 0.0279$ & $0.5686 \pm 0.0751$ \\
+\hline
+MOTIF (FT) & v3 & $0.6208 \pm 0.0027$ & $0.4191 \pm 0.0021$ & $0.7943 \pm 0.0072$ & $0.3534 \pm 0.0279$ & $0.5686 \pm 0.0751$ \\
+\hline
+\end{tabular}
+\caption{DBLP Paper--Conference link prediction. Ranking over 20 candidates per query; Precision/Recall pool all (query, candidate) pairs, positive at $\sigma(s) \geq 0.5$. Mean $\pm$ population std over training seeds (20241017, 20251017, 1566911444); zero-shot has no training seed (std 0). }
+\label{tab:dblp_paper_conference_seed_performance}
+\end{table}

@@ -59,7 +59,7 @@ def build_matrix_report(root, bootstrap=1000, seed=0):
         evaluation_root = root.parent / manifest["evaluation_roots"][train]
         arrays[train] = {}
         for test in variants:
-            directory = evaluation_root / task / "physical" / test
+            directory = evaluation_root / task / contract.get("view", "physical") / test
             recorded_cell = completed_cell(directory, train, test, recorded_training["checkpoint_sha256"], contract)
             if recorded_cell != manifest["evaluations"].get(train, {}).get(test):
                 raise ValueError(f"Evaluation files differ from the matrix manifest: {directory}")
@@ -93,9 +93,9 @@ def build_matrix_report(root, bootstrap=1000, seed=0):
         # Keep the original reporter's same-checkpoint requirement within each row.
         # Only this matrix reporter compares different trained models explicitly.
         row = build_report(evaluation_root, bootstrap, seed)[task]
-        if row["missing_runs"] or set(row["performance"]) != {f"physical/{test}" for test in variants}:
+        if row["missing_runs"] or set(row["performance"]) != {f"{contract.get('view', 'physical')}/{test}" for test in variants}:
             raise ValueError(f"Incomplete or unexpected evaluations: {evaluation_root}")
-        cells[train] = {test: row["performance"][f"physical/{test}"] for test in variants}
+        cells[train] = {test: row["performance"][f"{contract.get('view', 'physical')}/{test}"] for test in variants}
         within_pairs[train] = row["physical_pairs"]
     diagonal_pairs = {
         f"{first} vs {second}": compare_predictions(arrays[first][first], arrays[second][second], bootstrap, seed)

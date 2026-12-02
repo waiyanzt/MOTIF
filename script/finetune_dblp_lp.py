@@ -16,33 +16,41 @@ from types import SimpleNamespace
 import numpy as np
 
 from eval_lp import build_message_graph, load_inputs, state_hash
-from lp_data import ROOT, PREPROCESSED_ROOT, DBLP_TASK_VARIANTS as TASK_VARIANTS, array_hash, file_hash, write_json
+from lp_data import ROOT, deterministic_kernels, PREPROCESSED_ROOT, DBLP_TASK_VARIANTS as TASK_VARIANTS, array_hash, file_hash, write_json
 from finetune_imdb_lp import batch_schedule, make_batch, save_checkpoint, validate
 
 
 def load_split(args, split, limit=0):
     selected = SimpleNamespace(**{**vars(args), "dataset": "dblp", "variant": args.train_variant,
-                                  "view": "physical", "split": split, "limit": limit})
+                                  "view": args.view, "split": split, "limit": limit})
     return load_inputs(selected)
 
 
+def check_training_queries(meta, edges, positives, candidates):
+    if meta.get("mapping_scope") != "train":
+        raise ValueError("DBLP fine-tuning requires training-only Area mapping")
+    names = meta["relation_names"]
+    required = {"author_to_paper", "paper_to_term", "paper_to_conference",
+                "paper_to_area", "conference_to_area", "author_to_area"}
+    if set(names) != required:
+        raise ValueError("Unrecognised DBLP relation vocabulary; cannot audit derived context")
+    target = names.index("paper_to_conference")
+    if meta["target_relation"] != target or candidates.shape[1] != 20:
+        raise ValueError("DBLP training requires Paper-Conference queries over all 20 conferences")
+    present = set(map(tuple, edges[edges[:, 2] == target, :2].tolist()))
+    if present != set(map(tuple, positives.tolist())) or len(np.unique(positives[:, 0])) != len(positives):
+        raise ValueError("Require one training conference edge per shared training paper")
+    return names
+
+
 class AreaSupport:
-    """Keep an Area edge only if an unmasked training paper still supports it."""
+    """Physical view: keep an Area edge only if an unmasked training paper still supports it."""
+
+    context_removal_policy = "leave_batch_out_area_support_keep_edges_supported_by_other_training_papers"
+    target_removal = "direct_target_inverse_and_unsupported_area_context_before_rebuilding_lift"
 
     def __init__(self, args, meta, edges, positives, candidates):
-        if meta.get("mapping_scope") != "train":
-            raise ValueError("DBLP fine-tuning requires training-only Area mapping")
-        names = meta["relation_names"]
-        required = {"author_to_paper", "paper_to_term", "paper_to_conference",
-                    "paper_to_area", "conference_to_area", "author_to_area"}
-        if set(names) != required:
-            raise ValueError("Unrecognised DBLP relation vocabulary; cannot audit derived context")
-        target = names.index("paper_to_conference")
-        if meta["target_relation"] != target or candidates.shape[1] != 20:
-            raise ValueError("DBLP training requires Paper-Conference queries over all 20 conferences")
-        present = set(map(tuple, edges[edges[:, 2] == target, :2].tolist()))
-        if present != set(map(tuple, positives.tolist())) or len(np.unique(positives[:, 0])) != len(positives):
-            raise ValueError("Require one physical training conference edge per shared training paper")
+        names = check_training_queries(meta, edges, positives, candidates)
         reference_args = SimpleNamespace(**{**vars(args), "dataset": "dblp", "variant": "v1",
                                            "view": "physical", "split": "train", "limit": 0})
         ref_meta, reference, ref_pos, ref_candidates, _, _ = load_inputs(reference_args)
@@ -92,6 +100,86 @@ class AreaSupport:
         return sorted(index for index, count in batch_counts.items() if count == self.support_counts[index])
 
 
+class LabelDerivedMask:
+    """Compiled view: mask the query paper's own paper_to_area edge together with the query edge.
+
+    The compiled program carries all three Area placements, and paper_to_area exists only for training
+    papers (it is derived from the training paper-conference edge), so paper -> area -> conference would
+    reach the answer for training queries only. This is the lab's CMPNN rule
+    (SCR/INV-GNN-12D9/models/CMPNN/inv_cmpnn/bundles.py LABEL_DERIVED_RELATIONS, model.py remove_easy_edges);
+    conference_to_area and author_to_area stay. The rule does not depend on the variant, so identical
+    compiled inputs give identical training.
+    """
+
+    context_removal_policy = "query_head_paper_to_area_as_in_lab_cmpnn_label_derived_relations"
+    target_removal = "direct_target_inverse_and_query_head_paper_to_area_before_rebuilding_lift"
+
+    def __init__(self, meta, edges, positives, candidates):
+        names = check_training_queries(meta, edges, positives, candidates)
+        ids = np.flatnonzero(edges[:, 2] == names.index("paper_to_area"))
+        heads = edges[ids, 0].astype(np.int64)
+        if set(heads.tolist()) != set(map(int, positives[:, 0])) or len(np.unique(heads)) != len(heads):
+            raise ValueError("The compiled program must hold exactly one paper_to_area edge per training paper")
+        self.by_paper = {int(head): (int(index),) for head, index in zip(heads, ids)}
+        self.reference_sha256 = None
+        self.support_sha256 = array_hash(np.column_stack((heads, ids)))
+        self.forward_edges = len(edges)
+
+    def removed_forward_edges(self, papers):
+        return sorted(index for paper in set(papers) for index in self.by_paper[paper])
+
+
+class LeaveOneOutAreaMask(AreaSupport):
+    """Compiled view: our leave-one-out rule, the AreaSupport logic over all three Area placements.
+
+    Each training paper supports its paper_to_area edge, its conference's conference_to_area edge and
+    its authors' author_to_area edges. A batch removes the Area edges that only batch papers support,
+    i.e. exactly the edges that would not exist if these papers were held out. The lab rule
+    (LabelDerivedMask) keeps the authors' copies of the paper's own area, so paper -> author -> area ->
+    conference reaches the answer for 100% of training papers vs 90% of test papers; under this rule
+    training papers match test papers (90.1% vs 90.2%).
+    """
+
+    context_removal_policy = "leave_batch_out_area_support_all_three_placements_compiled"
+    target_removal = "direct_target_inverse_and_unsupported_area_context_before_rebuilding_lift"
+
+    def __init__(self, meta, edges, positives, candidates):
+        names = check_training_queries(meta, edges, positives, candidates)
+        rel = {name: names.index(name) for name in names}
+        areas = {}
+        for paper, area, _ in edges[edges[:, 2] == rel["paper_to_area"]]:
+            if int(paper) in areas:
+                raise ValueError(f"Several paper_to_area edges for paper {paper}")
+            areas[int(paper)] = int(area)
+        if set(areas) != set(map(int, positives[:, 0])):
+            raise ValueError("The compiled program must hold exactly one paper_to_area edge per training paper")
+        authors = defaultdict(set)
+        for author, paper, _ in edges[edges[:, 2] == rel["author_to_paper"]]:
+            authors[int(paper)].add(int(author))
+        edge_ids = {tuple(map(int, row)): i for i, row in enumerate(edges)}
+        if len(edge_ids) != len(edges):
+            raise ValueError("DBLP training edges must be deduplicated")
+        self.by_paper = {}
+        for paper, conference in positives:
+            paper, conference = int(paper), int(conference)
+            area = areas[paper]
+            triples = ([(paper, area, rel["paper_to_area"]), (conference, area, rel["conference_to_area"])]
+                       + [(author, area, rel["author_to_area"]) for author in authors[paper]])
+            try:
+                self.by_paper[paper] = tuple(sorted({edge_ids[triple] for triple in triples}))
+            except KeyError as error:
+                raise ValueError(f"Compiled Area placement is missing: {error}") from error
+        self.support_counts = Counter(index for indices in self.by_paper.values() for index in indices)
+        area_relations = [rel[name] for name in ("paper_to_area", "conference_to_area", "author_to_area")]
+        if set(np.flatnonzero(np.isin(edges[:, 2], area_relations)).tolist()) != set(self.support_counts):
+            raise ValueError("Compiled Area edges do not equal the training-paper support")
+        contributions = np.asarray([(paper, index) for paper in sorted(self.by_paper)
+                                    for index in self.by_paper[paper]], dtype=np.int64).reshape(-1, 2)
+        self.reference_sha256 = None
+        self.support_sha256 = array_hash(contributions)
+        self.forward_edges = len(edges)
+
+
 def train(args):
     import torch
     import torch_geometric
@@ -116,7 +204,12 @@ def train(args):
     meta, edges, positives, candidates, _, _ = load_split(args, "train")
     _, _, val_pos, val_candidates, _, _ = load_split(args, "val", args.val_limit)
     target = meta["target_relation"]
-    support = AreaSupport(args, meta, edges, positives, candidates)
+    if args.view == "physical":
+        support = AreaSupport(args, meta, edges, positives, candidates)
+    elif args.compiled_mask == "lab":
+        support = LabelDerivedMask(meta, edges, positives, candidates)
+    else:
+        support = LeaveOneOutAreaMask(meta, edges, positives, candidates)
     cfg = util.load_config(str(args.config), context={"dataset": "custom", "epochs": 0,
                            "bpe": None, "gpus": [device.index or 0], "ckpt": str(args.checkpoint)})
     model = MOTIF(cfg.model.relation_model, cfg.model.entity_model)
@@ -186,7 +279,7 @@ def train(args):
             or not torch.equal(graph.edge_type[count:], forward[:, 2] + len(meta["relation_names"]))):
         raise RuntimeError("Graph builder changed the edge IDs used by the Area-support removal audit")
     contract = {
-        "dataset": "dblp", "task": args.task, "train_variant": args.train_variant, "train_view": "physical",
+        "dataset": "dblp", "task": args.task, "train_variant": args.train_variant, "train_view": args.view,
         "initial_checkpoint_sha256": file_hash(args.checkpoint), "config_sha256": file_hash(args.config),
         "export_manifest_sha256": file_hash(args.data / "manifest.json"), "train_graph_sha256": array_hash(edges),
         "train_queries_sha256": array_hash(positives, candidates), "validation_queries_sha256": array_hash(val_pos, val_candidates),
@@ -197,10 +290,9 @@ def train(args):
         "validate_every": args.validate_every, "val_limit": args.val_limit,
         "precision": "float32_tf32_disabled", "negative_policy": "all_20_conferences_full_complement",
         "area_reference_sha256": support.reference_sha256, "area_support_sha256": support.support_sha256,
-        "context_removal_policy": "leave_batch_out_area_support_keep_edges_supported_by_other_training_papers",
-        "target_removal": "direct_target_inverse_and_unsupported_area_context_before_rebuilding_lift",
+        "context_removal_policy": support.context_removal_policy, "target_removal": support.target_removal,
         "torch": torch.__version__, "pyg": torch_geometric.__version__, "triton": triton.__version__,
-        "gpu": torch.cuda.get_device_name(device),
+        "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
         "model_source": {p.relative_to(ROOT).as_posix(): file_hash(p) for p in sorted((ROOT / "motif").rglob("*.py"))},
         "training_source": {p.name: file_hash(p) for p in (Path(__file__), ROOT / "script/eval_lp.py",
                                                         ROOT / "script/lp_data.py", ROOT / "script/lp_metrics.py",
@@ -304,6 +396,10 @@ def main():
     parser.add_argument("--val-limit", type=int, default=0, help="Limited validation only for the training smoke test")
     parser.add_argument("--log-every", type=int, default=25)
     parser.add_argument("--run-tag", default="pilot")
+    parser.add_argument("--view", choices=("physical", "compiled"), default="physical",
+                        help="compiled = the lab's semantic program, identical across variants (invariant arm)")
+    parser.add_argument("--compiled-mask", choices=("lab", "leave_one_out"), default="lab",
+                        help="compiled view: the lab's paper_to_area rule, or our leave-one-out rule over all Area placements")
     args = parser.parse_args()
     if (min(args.steps, args.batch_size, args.validate_every, args.log_every) < 1 or args.val_limit < 0
             or not np.isfinite(args.lr) or args.lr <= 0 or not np.isfinite(args.max_grad_norm)

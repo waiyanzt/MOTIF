@@ -90,7 +90,7 @@ def finetuned_runs(roots, dataset, task, variants):
         for variant in variants:
             if variant not in manifest["evaluations"].get(variant, {}):
                 raise ValueError(f"Missing matched-variant evaluation {variant}: {root}")
-            directory = root.parent / manifest["evaluation_roots"][variant] / task / "physical" / variant
+            directory = root.parent / manifest["evaluation_roots"][variant] / task / contract.get("view", "physical") / variant
             runs[contract["seed"]][variant] = load_scores(directory / "scores.npz")
     return runs
 

@@ -75,7 +75,8 @@ def build_report(root, bootstrap=1000, seed=0):
           "All presentation metrics use the benchmark candidate sets specified in guide B2.",
           "Invariance uses the original 20 candidates. Identical score vectors have tau=1; undefined nonidentical constant-vector tau is assigned 0 and counted in JSON.", ""]
     latex = {"link_prediction": [], "invariance": [], "controls": []}
-    for directory in sorted(p for p in root.iterdir() if p.is_dir() and (p / "physical").is_dir()):
+    for directory in sorted(p for p in root.iterdir() if p.is_dir()
+                            and ((p / "physical").is_dir() or (p / "compiled").is_dir())):
         runs, contract, reference_arrays = {}, None, None
         for path in sorted(directory.glob("*/*/metrics.json")):
             meta = json.loads(path.read_text())
@@ -132,10 +133,12 @@ def build_report(root, bootstrap=1000, seed=0):
                           f"tab:motif-{task}-link_prediction", context + " " + lp_protocol + " Tied scores use average rank.", bootstrap)
         md.extend(part)
         latex["link_prediction"].extend(tex)
-        physical = sorted(v for view, v, repeat in runs if view == "physical" and not repeat)
+        # Fine-tuned invariant-arm matrices (--view compiled) have only compiled outputs; compare those.
+        pair_view = "physical" if any(view == "physical" for view, _, _ in runs) else "compiled"
+        physical = sorted(v for view, v, repeat in runs if view == pair_view and not repeat)
         pairs, pair_rows = {}, []
         for first, second in combinations(physical, 2):
-            comparison = compare_predictions(runs[("physical", first, False)][1], runs[("physical", second, False)][1], bootstrap, seed)
+            comparison = compare_predictions(runs[(pair_view, first, False)][1], runs[(pair_view, second, False)][1], bootstrap, seed)
             name = f"{first} vs {second}"
             pairs[name] = comparison
             pair_rows.append((name, comparison["metrics"]))
@@ -163,7 +166,7 @@ def build_report(root, bootstrap=1000, seed=0):
         compiled_inputs = (len({run[0]["graph_sha256"] for _, run in compiled}) == 1) if compiled else None
         compiled_outputs = all(np.array_equal(compiled[0][1][1]["full_type_scores"], run[1]["full_type_scores"]) for _, run in compiled) if compiled else None
         family = TASK_VARIANTS[task] if dataset == "imdb" else DBLP_TASK_VARIANTS[task]
-        expected_views = ("physical",) if stage == "finetuned" else ("physical", "compiled")
+        expected_views = (pair_view,) if stage == "finetuned" else ("physical", "compiled")
         missing = [f"{view}/{v}" for view in expected_views for v in family if (view, v, False) not in runs]
         if repeat is None and stage == "zeroshot":
             missing.append("physical/v1__repeat")

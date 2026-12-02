@@ -1,4 +1,5 @@
-"""Train one MOTIF per physical IMDb/DBLP variant and evaluate every train/test cell."""
+"""Train one MOTIF per IMDb/DBLP variant (physical graph, or compiled program with --view compiled)
+and evaluate every train/test cell on the same view."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +11,7 @@ import re
 import subprocess
 import sys
 
-from lp_data import ROOT, PREPROCESSED_ROOT, TASK_VARIANTS, DBLP_TASK_VARIANTS, file_hash, write_json
+from lp_data import ROOT, PREPROCESSED_ROOT, TASK_VARIANTS, DBLP_TASK_VARIANTS, deterministic_kernels, file_hash, write_json
 
 DATASET_TASKS = {"imdb": TASK_VARIANTS, "dblp": DBLP_TASK_VARIANTS}
 
@@ -56,6 +57,8 @@ def compute_contract(args, variants):
         "validate_every": args.validate_every, "val_limit": args.val_limit,
         "evaluation_batch_size": args.eval_batch_size, "evaluation_limit": args.eval_limit,
         "model_source": model_source, "training_source": training_source,
+        "deterministic_kernels": deterministic_kernels(), "view": args.view,
+        **({"compiled_mask": args.compiled_mask} if args.compiled_mask else {}),
     }
 
 
@@ -64,10 +67,11 @@ def completed_training(path, variant, contract):
     trained = summary["training_contract"]
     shared = ("dataset", "task", "seed", "initial_checkpoint_sha256", "config_sha256",
               "export_manifest_sha256", "steps", "batch_size", "lr", "adversarial_temperature",
-              "max_grad_norm", "validate_every", "val_limit", "model_source", "training_source")
-    if any(trained[key] != contract[key] for key in shared):
+              "max_grad_norm", "validate_every", "val_limit", "model_source", "training_source",
+              "deterministic_kernels")
+    if any(trained.get(key) != contract.get(key) for key in shared):
         raise ValueError(f"Training settings/code differ from this matrix: {path}")
-    if (trained["train_variant"] != variant or trained["train_view"] != "physical"
+    if (trained["train_variant"] != variant or trained["train_view"] != contract.get("view", "physical")
             or summary["completed_steps"] != contract["steps"]):
         raise ValueError(f"Incomplete or incorrect training run: {path}")
     checkpoint = path / "best.pth"
@@ -81,7 +85,7 @@ def completed_cell(path, train, test, checkpoint_hash, contract):
     trained = evaluated["fine_tuning"]["training_contract"]
     adapter_source = {name: contract["training_source"][name]
                       for name in ("eval_lp.py", "lp_data.py", "lp_metrics.py")}
-    if (meta["view"] != "physical" or meta["variant"] != test or meta["repeat"]
+    if (meta["view"] != contract.get("view", "physical") or meta["variant"] != test or meta["repeat"]
             or evaluated["evaluation_stage"] != "finetuned" or evaluated["task"] != contract["task"]
             or evaluated["dataset"] != contract["dataset"] or trained["train_variant"] != train
             or evaluated["checkpoint_sha256"] != checkpoint_hash or evaluated["seed"] != contract["seed"]
@@ -143,7 +147,9 @@ def run(args):
                        "--batch-size", str(args.batch_size), "--lr", str(args.lr),
                        "--adversarial-temperature", str(args.adversarial_temperature),
                        "--max-grad-norm", str(args.max_grad_norm), "--validate-every", str(args.validate_every),
-                       "--val-limit", str(args.val_limit), "--run-tag", args.run_tag]
+                       "--val-limit", str(args.val_limit), "--run-tag", args.run_tag, "--view", args.view]
+            if args.compiled_mask:
+                command += ["--compiled-mask", args.compiled_mask]
             run_logged(command, logs / f"train_{train}.log", env)
         try:
             training = completed_training(training_dir, train, contract)
@@ -156,12 +162,12 @@ def run(args):
         record_json(manifest_path, manifest)
         for test in variants:
             evaluation_root = args.output / manifest["evaluation_roots"][train]
-            cell_dir = evaluation_root / args.task / "physical" / test
+            cell_dir = evaluation_root / args.task / args.view / test
             if cell_dir.exists() and not args.resume:
                 raise FileExistsError(f"Evaluation exists: {cell_dir}; use --resume or a fresh tag")
             if not cell_dir.exists():
                 command = [sys.executable, str(ROOT / "script/eval_lp.py"), "--single", "--stage", "finetuned",
-                           "--dataset", args.dataset, "--task", args.task, "--view", "physical", "--variant", test,
+                           "--dataset", args.dataset, "--task", args.task, "--view", args.view, "--variant", test,
                            "--data", str(args.data), "--output", str(args.output), "--checkpoint", str(checkpoint),
                            "--config", str(args.config), "--device", args.device, "--seed", str(args.seed),
                            "--batch-size", str(args.eval_batch_size), "--limit", str(args.eval_limit),
@@ -204,12 +210,18 @@ def main():
     parser.add_argument("--val-limit", type=int, default=0)
     parser.add_argument("--eval-limit", type=int, default=0)
     parser.add_argument("--run-tag", default="matrix")
+    parser.add_argument("--view", choices=("physical", "compiled"), default="physical",
+                        help="compiled = train and test on the lab's semantic program (invariant arm)")
+    parser.add_argument("--compiled-mask", choices=("lab", "leave_one_out"),
+                        help="DBLP compiled view only: see finetune_dblp_lp.py")
     parser.add_argument("--resume", action="store_true", help="Reuse verified completed training/evaluation outputs")
     parser.add_argument("--skip-report", action="store_true")
     parser.add_argument("--bootstrap", type=int, default=1000)
     parser.add_argument("--bootstrap-seed", type=int, default=0)
     args = parser.parse_args()
     args.task = args.task or next(iter(DATASET_TASKS[args.dataset]))
+    if args.compiled_mask and (args.dataset != "dblp" or args.view != "compiled"):
+        parser.error("--compiled-mask applies to the DBLP compiled view only")
     if args.task not in DATASET_TASKS[args.dataset]:
         parser.error("Task does not belong to the selected dataset")
     args.data = args.data or PREPROCESSED_ROOT / args.dataset.upper()

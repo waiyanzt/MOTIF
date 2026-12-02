@@ -14,13 +14,13 @@ from types import SimpleNamespace
 import numpy as np
 
 from eval_lp import build_message_graph, load_inputs, state_hash
-from lp_data import ROOT, PREPROCESSED_ROOT, TASK_VARIANTS, array_hash, file_hash, write_json
+from lp_data import ROOT, deterministic_kernels, PREPROCESSED_ROOT, TASK_VARIANTS, array_hash, file_hash, write_json
 from lp_metrics import average_ranks
 
 
 def load_split(args, split, limit=0):
     selected = SimpleNamespace(**{**vars(args), "dataset": "imdb", "variant": args.train_variant,
-                                  "view": "physical", "split": split, "limit": limit})
+                                  "view": args.view, "split": split, "limit": limit})
     return load_inputs(selected)
 
 
@@ -143,7 +143,7 @@ def train(args):
     started = time.perf_counter()
     graph = build_message_graph(edges, meta["relation_names"], meta["num_nodes"], device)
     contract = {
-        "dataset": "imdb", "task": args.task, "train_variant": args.train_variant, "train_view": "physical",
+        "dataset": "imdb", "task": args.task, "train_variant": args.train_variant, "train_view": args.view,
         "initial_checkpoint_sha256": file_hash(args.checkpoint), "config_sha256": file_hash(args.config),
         "export_manifest_sha256": file_hash(args.data / "manifest.json"), "train_graph_sha256": array_hash(edges),
         "train_queries_sha256": array_hash(positives, candidates), "validation_queries_sha256": array_hash(val_pos, val_candidates),
@@ -155,7 +155,7 @@ def train(args):
         "precision": "float32_tf32_disabled", "negative_policy": "shared_fixed_19_tail_negatives",
         "target_removal": "native_direct_target_and_internal_inverse_before_rebuilding_lift",
         "torch": torch.__version__, "pyg": torch_geometric.__version__, "triton": triton.__version__,
-        "gpu": torch.cuda.get_device_name(device),
+        "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
         "model_source": {p.relative_to(ROOT).as_posix(): file_hash(p) for p in sorted((ROOT / "motif").rglob("*.py"))},
         "training_source": {p.name: file_hash(p) for p in (Path(__file__), ROOT / "script/eval_lp.py",
                                                         ROOT / "script/lp_data.py", ROOT / "script/lp_metrics.py")},
@@ -254,6 +254,8 @@ def main():
     parser.add_argument("--val-limit", type=int, default=0, help="Limited validation only for the training smoke test")
     parser.add_argument("--log-every", type=int, default=25)
     parser.add_argument("--run-tag", default="pilot")
+    parser.add_argument("--view", choices=("physical", "compiled"), default="physical",
+                        help="compiled = the lab's semantic program, identical across variants (invariant arm)")
     args = parser.parse_args()
     if (min(args.steps, args.batch_size, args.validate_every, args.log_every) < 1 or args.val_limit < 0
             or not np.isfinite(args.lr) or args.lr <= 0 or not np.isfinite(args.max_grad_norm)

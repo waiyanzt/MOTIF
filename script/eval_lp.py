@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-from lp_data import ROOT, PREPROCESSED_ROOT, array_hash, file_hash, full_target_negatives, write_json
+from lp_data import ROOT, deterministic_kernels, PREPROCESSED_ROOT, array_hash, file_hash, full_target_negatives, write_json
 from lp_metrics import average_ranks, point_metrics
 
 
@@ -170,7 +170,7 @@ def worker(args):
                 "rank_convention": "1+better+tied/2", "top1_ties": "smallest_global_tail_id",
                 "macro_labels": "all_target_type_entities_zero_division_0",
                 "torch": torch.__version__, "pyg": torch_geometric.__version__, "triton": triton.__version__,
-                "gpu": torch.cuda.get_device_name(device),
+                "gpu": torch.cuda.get_device_name(device), "deterministic_kernels": deterministic_kernels(),
                 "model_source": {p.relative_to(ROOT).as_posix(): file_hash(p) for p in sorted((ROOT / "motif").rglob("*.py"))},
                 "adapter_source": {p.name: file_hash(p) for p in (Path(__file__), ROOT / "script/lp_metrics.py", ROOT / "script/lp_data.py")}}
     if fine_tuning is not None:
